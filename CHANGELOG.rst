@@ -14,6 +14,17 @@ Change Log
 Unreleased
 **********
 
+1.3.0 - 2026-12-28
+******************
+
+Changed
+=======
+
+* reCAPTCHA: improved platform handling.
+* reCAPTCHA: ``filters_pipelines.enable_registration_recaptcha_score_validation``
+  flag and ``RECAPTCHA_MIN_SCORE`` setting (default 0.5).
+* reCAPTCHA: log the full assessment and fail-open cases.
+
 1.2.1 - 2026-11-06
 ******************
 

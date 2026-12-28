@@ -2,6 +2,7 @@
 reCAPTCHA verification utility using Google Cloud SDK.
 """
 
+import json
 import logging
 from typing import Optional
 
@@ -10,6 +11,8 @@ from django.conf import settings
 from google.cloud import recaptchaenterprise_v1
 from google.api_core import exceptions as google_exceptions
 from google.api_core.client_options import ClientOptions
+
+from edx_filters_pipelines.waffle import ENABLE_RECAPTCHA_SCORE_VALIDATION
 
 IGNORE_VALIDATION_ON_ERROR = True
 
@@ -20,14 +23,14 @@ def get_platform_from_request():
     Default to 'web' if header is not present
     """
     request = get_current_request()
-    return request.headers.get('Mobile-Platform-Identifier', 'web') if request else 'web'
+    return request.headers.get('Mobile-Platform-Identifier', 'web').lower() if request else 'web'
 
 
 def get_captcha_site_key_by_platform(platform: str) -> Optional[str]:
     """
-     Get reCAPTCHA site key based on the platform.
+     Get reCAPTCHA site key based on the platform. Unknown platforms use the web key.
     """
-    return settings.RECAPTCHA_SITE_KEYS.get(platform, None)
+    return settings.RECAPTCHA_SITE_KEYS.get(platform) or settings.RECAPTCHA_SITE_KEYS.get('web')
 
 
 class RecaptchaVerifier:
@@ -49,19 +52,20 @@ class RecaptchaVerifier:
             client_options=client_options
         )
 
-    def verify_token(self, token: str, site_key: str) -> bool:
+    def verify_token(self, token: str, site_key: str, min_score: Optional[float] = None) -> bool:
         """
         Verify reCAPTCHA token validity.
 
         Args:
             token: The reCAPTCHA token to verify
             site_key: The site key for the reCAPTCHA
+            min_score: If given, reject tokens scoring below it
 
         Returns:
             bool: True if token is valid
         """
         if not site_key or not site_key.strip():
-            logging.error("reCAPTCHA Site key is required")
+            logging.error("reCAPTCHA fail-open: site key is required")
             return IGNORE_VALIDATION_ON_ERROR
 
         if not token or not token.strip():
@@ -85,25 +89,37 @@ class RecaptchaVerifier:
 
             response = self.client.create_assessment(request=request)
 
-            # Check token validity
-            if response.token_properties.valid:
-                logging.info("reCAPTCHA token verification successful")
-                return True
-            else:
-                invalid_reason = response.token_properties.invalid_reason
-                logging.warning(f"reCAPTCHA token invalid: {invalid_reason}")
+            logged = recaptchaenterprise_v1.Assessment.to_dict(response, preserving_proto_field_name=False)
+            if logged.get('event', {}).get('token'):
+                logged['event']['token'] = '[REDACTED]'
+            logging.info(f"reCAPTCHA assessment response: {json.dumps(logged)}")
+
+            token_properties = logged.get('tokenProperties', {})
+            if not token_properties.get('valid', ''):
+                logging.warning(f"reCAPTCHA token invalid: {token_properties.get('invalidReason', '')}")
                 return False
 
+            score = logged.get('riskAnalysis', {}).get('score', '')
+            if min_score is not None and score == '':
+                logging.error("reCAPTCHA fail-open: no score in assessment")
+                return IGNORE_VALIDATION_ON_ERROR
+            if min_score is not None and score < min_score:
+                logging.warning(f"reCAPTCHA score {score} is below {min_score}")
+                return False
+
+            logging.info("reCAPTCHA token verification successful")
+            return True
+
         except google_exceptions.GoogleAPICallError as e:
-            logging.error(f"Google API error during reCAPTCHA verification: {e}")
+            logging.error(f"reCAPTCHA fail-open: Google API error: {e}")
             return IGNORE_VALIDATION_ON_ERROR
 
         except google_exceptions.RetryError as e:
-            logging.error(f"Retry limit exceeded for reCAPTCHA verification: {e}")
+            logging.error(f"reCAPTCHA fail-open: retry limit exceeded: {e}")
             return IGNORE_VALIDATION_ON_ERROR
 
         except Exception as e:  # pylint: disable=broad-except
-            logging.error(f"Unexpected error during reCAPTCHA verification: {e}", exc_info=True)
+            logging.error(f"reCAPTCHA fail-open: unexpected error: {e}", exc_info=True)
             return IGNORE_VALIDATION_ON_ERROR
 
 
@@ -116,7 +132,7 @@ def create_recaptcha_verifier() -> Optional[RecaptchaVerifier]:
 
     """
     if not hasattr(settings, 'RECAPTCHA_PROJECT_ID') or not settings.RECAPTCHA_PROJECT_ID:
-        logging.warning("RECAPTCHA_PROJECT_ID setting not configured - skipping reCAPTCHA verification")
+        logging.error("reCAPTCHA fail-open: RECAPTCHA_PROJECT_ID not configured")
         return None
 
     api_key = getattr(settings, 'RECAPTCHA_PRIVATE_KEY', None)
@@ -140,12 +156,12 @@ def verify_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = N
             logging.info("SSO registration detected - skipping reCAPTCHA verification")
             return True
         if not hasattr(settings, 'RECAPTCHA_SITE_KEYS') or not settings.RECAPTCHA_SITE_KEYS:
-            logging.warning("RECAPTCHA_SITE_KEYS not configured - skipping reCAPTCHA verification")
+            logging.error("reCAPTCHA fail-open: RECAPTCHA_SITE_KEYS not configured")
             return True
 
         site_key = get_captcha_site_key_by_platform(get_platform_from_request())
         if not site_key:
-            logging.warning("Could not determine site key for current platform - skipping reCAPTCHA verification")
+            logging.error("reCAPTCHA fail-open: no site key for current platform")
             return True
 
         if verifier is None:
@@ -155,10 +171,13 @@ def verify_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = N
         if verifier is None:
             return True
 
-        return verifier.verify_token(token, site_key)
+        min_score = None
+        if ENABLE_RECAPTCHA_SCORE_VALIDATION.is_enabled():
+            min_score = float(getattr(settings, 'RECAPTCHA_MIN_SCORE', 0.5))
+        return verifier.verify_token(token, site_key, min_score)
 
     except Exception as e:  # pylint: disable=broad-except
-        logging.error(f"Error during reCAPTCHA verification: {e}", exc_info=True)
+        logging.error(f"reCAPTCHA fail-open: error during verification: {e}", exc_info=True)
         return True  # Return True on errors to not block users
 
 
