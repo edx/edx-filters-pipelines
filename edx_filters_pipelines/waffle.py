@@ -15,6 +15,18 @@ WAFFLE_NAMESPACE = 'filters_pipelines'
 # .. toggle_warning: When the flag is ON, recaptcha validation is enabled on registration.
 ENABLE_RECAPTCHA_VALIDATION = WaffleFlag(f'{WAFFLE_NAMESPACE}.enable_registration_recaptcha_validation', __name__)
 
+# .. toggle_name: filters_pipelines.enable_registration_recaptcha_score_validation
+# .. toggle_implementation: WaffleFlag
+# .. toggle_default: False
+# .. toggle_description: Reject registration reCAPTCHA tokens scoring below RECAPTCHA_MIN_SCORE (default 0.5).
+# .. toggle_use_cases: circuit_breaker
+# .. toggle_creation_date: 2026-12-28
+# .. toggle_target_removal_date: None because this is a long-term feature
+# .. toggle_warning: Requires filters_pipelines.enable_registration_recaptcha_validation.
+ENABLE_RECAPTCHA_SCORE_VALIDATION = WaffleFlag(
+    f'{WAFFLE_NAMESPACE}.enable_registration_recaptcha_score_validation', __name__
+)
+
 # .. toggle_name: FILTERS_PIPELINES_ENABLE_MANAGEMENT_COMMAND_MONITORING
 # .. toggle_implementation: SettingToggle
 # .. toggle_default: False
