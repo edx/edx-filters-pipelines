@@ -25,6 +25,8 @@ Added
   the keys with registration.
 * reCAPTCHA: ``filters_pipelines.enable_login_recaptcha_score_validation`` flag
   and ``RECAPTCHA_LOGIN_MIN_SCORE`` setting (default 0.5) for login scores.
+* reCAPTCHA: login only accepts tokens created with the ``submit_login_form``
+  action.
 
 Changed
 =======

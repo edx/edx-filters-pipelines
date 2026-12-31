@@ -16,6 +16,8 @@ from edx_filters_pipelines.waffle import ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION
 
 IGNORE_VALIDATION_ON_ERROR = True
 DEFAULT_MIN_SCORE = 0.5
+# The login pages in edx-platform and frontend-app-authn request their tokens with this action.
+LOGIN_ACTION = 'submit_login_form'
 
 
 def get_platform_from_request():
@@ -53,7 +55,13 @@ class RecaptchaVerifier:
             client_options=client_options
         )
 
-    def verify_token(self, token: str, site_key: str, min_score: Optional[float] = None) -> bool:
+    def verify_token(
+        self,
+        token: str,
+        site_key: str,
+        min_score: Optional[float] = None,
+        expected_action: Optional[str] = None,
+    ) -> bool:
         """
         Verify reCAPTCHA token validity.
 
@@ -61,6 +69,7 @@ class RecaptchaVerifier:
             token: The reCAPTCHA token to verify
             site_key: The site key for the reCAPTCHA
             min_score: If given, reject tokens scoring below it
+            expected_action: If given, reject tokens created for any other action
 
         Returns:
             bool: True if token is valid
@@ -78,6 +87,7 @@ class RecaptchaVerifier:
             event = recaptchaenterprise_v1.Event({
                 "token": token,
                 "site_key": site_key,
+                "expected_action": expected_action or "",
             })
 
             assessment = recaptchaenterprise_v1.Assessment({"event": event})
@@ -98,6 +108,11 @@ class RecaptchaVerifier:
             token_properties = logged.get('tokenProperties', {})
             if not token_properties.get('valid', ''):
                 logging.warning(f"reCAPTCHA token invalid: {token_properties.get('invalidReason', '')}")
+                return False
+
+            action = token_properties.get('action', '')
+            if expected_action and action != expected_action:
+                logging.warning(f"reCAPTCHA action {action!r} is not the expected {expected_action!r}")
                 return False
 
             score = logged.get('riskAnalysis', {}).get('score', '')
@@ -188,12 +203,14 @@ def verify_login_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifie
     if is_sso_request_without(['email', 'email_or_username', 'password']):
         logging.info("SSO login detected - skipping reCAPTCHA verification")
         return True
-    return _verify_token(token, ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION, 'RECAPTCHA_LOGIN_MIN_SCORE', verifier)
+    return _verify_token(
+        token, ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION, 'RECAPTCHA_LOGIN_MIN_SCORE', verifier, LOGIN_ACTION
+    )
 
 
-def _verify_token(token, score_flag, min_score_setting, verifier=None) -> bool:
+def _verify_token(token, score_flag, min_score_setting, verifier=None, expected_action=None) -> bool:
     """
-    Verify a token with the shared keys and the given score flag and setting.
+    Verify a token with the shared keys and the given score flag, score setting and expected action.
     """
     try:
         # Check if reCAPTCHA site keys are configured
@@ -214,7 +231,7 @@ def _verify_token(token, score_flag, min_score_setting, verifier=None) -> bool:
             return True
 
         min_score = get_min_score(min_score_setting) if score_flag.is_enabled() else None
-        return verifier.verify_token(token, site_key, min_score)
+        return verifier.verify_token(token, site_key, min_score, expected_action)
 
     except Exception as e:  # pylint: disable=broad-except
         logging.error(f"reCAPTCHA fail-open: error during verification: {e}", exc_info=True)

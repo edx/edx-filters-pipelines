@@ -71,6 +71,14 @@ def test_registration_score_below_equal_and_above_threshold(recaptcha, registrat
     assert registration_allowed(captcha_token='token') is allowed
 
 
+@pytest.mark.parametrize('action', ['submit_registration_form', 'other', ''])
+def test_registration_does_not_check_action(recaptcha, registration_allowed, action):
+    recaptcha.set_google_answer(action=action)
+
+    assert registration_allowed(captcha_token='token')
+    assert recaptcha.google_call.call_args.kwargs['request'].assessment.event.expected_action == ''
+
+
 def test_invalid_token_is_rejected_when_score_flags_are_off(recaptcha, login_allowed, registration_allowed):
     recaptcha.flags['ENABLE_RECAPTCHA_SCORE_VALIDATION'].return_value = False
     recaptcha.flags['ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION'].return_value = False

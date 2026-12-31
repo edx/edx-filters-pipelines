@@ -20,13 +20,22 @@ def test_login_not_verified_when_flag_is_off(recaptcha, login_allowed):
 def test_known_and_unknown_users_are_treated_the_same(recaptcha, login_allowed, user):
     assert login_allowed(user, password='pw', captcha_token='token')
     event = recaptcha.google_call.call_args.kwargs['request'].assessment.event
-    assert (event.token, event.site_key) == ('token', 'site-key')
+    assert (event.token, event.site_key, event.expected_action) == ('token', 'site-key', 'submit_login_form')
 
     assert not login_allowed(user, password='pw')
 
 
 def test_login_blocked_when_google_rejects_token(recaptcha, login_allowed):
     recaptcha.set_google_answer(valid=False)
+
+    assert not login_allowed(password='pw', captcha_token='token')
+
+
+@pytest.mark.parametrize('score_flag', [True, False])
+@pytest.mark.parametrize('action', ['submit_registration_form', ''])
+def test_login_blocked_for_other_action(recaptcha, login_allowed, action, score_flag):
+    recaptcha.flags['ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION'].return_value = score_flag
+    recaptcha.set_google_answer(action=action)
 
     assert not login_allowed(password='pw', captcha_token='token')
 

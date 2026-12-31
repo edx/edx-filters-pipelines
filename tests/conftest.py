@@ -27,9 +27,9 @@ def recaptcha():
     get_request = Mock(return_value=request)
     client = Mock()
 
-    def set_google_answer(score=0.9, valid=True):
+    def set_google_answer(score=0.9, valid=True, action='submit_login_form'):
         client.create_assessment.return_value = recaptchaenterprise_v1.Assessment({
-            'token_properties': {'valid': valid},
+            'token_properties': {'valid': valid, 'action': action},
             'risk_analysis': {'score': score},
         })
 
