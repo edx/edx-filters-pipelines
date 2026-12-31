@@ -35,6 +35,8 @@ ENABLE_RECAPTCHA_SCORE_VALIDATION = WaffleFlag(
 # .. toggle_creation_date: 2026-12-29
 # .. toggle_target_removal_date: None because this is a long-term feature
 # .. toggle_warning: Enable only after the login pages send captcha_token, otherwise password logins fail.
+#   Mobile logins (OAuth password grant) are only verified when edx-platform's
+#   oauth_dispatch.enable_login_filter_for_password_grant is also ON.
 #   Scores are checked when filters_pipelines.enable_login_recaptcha_score_validation is also ON.
 ENABLE_LOGIN_RECAPTCHA_VALIDATION = WaffleFlag(f'{WAFFLE_NAMESPACE}.enable_login_recaptcha_validation', __name__)
 

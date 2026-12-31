@@ -16,7 +16,7 @@ from edx_filters_pipelines.waffle import ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION
 
 IGNORE_VALIDATION_ON_ERROR = True
 DEFAULT_MIN_SCORE = 0.5
-# The login pages in edx-platform and frontend-app-authn request their tokens with this action.
+# The login pages and the mobile apps must request their tokens with this action.
 LOGIN_ACTION = 'submit_login_form'
 
 

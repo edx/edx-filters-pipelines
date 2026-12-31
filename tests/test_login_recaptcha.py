@@ -73,3 +73,23 @@ def test_login_blocked_without_current_request(recaptcha, login_allowed):
 
     assert not login_allowed()
     recaptcha.google_call.assert_not_called()
+
+
+@pytest.mark.parametrize('platform, site_key', [
+    ('ios', 'ios-key'),
+    ('android', 'android-key'),
+    ('Android', 'android-key'),
+    ('unknown', 'web-key'),
+])
+def test_mobile_login_uses_platform_site_key(recaptcha, login_allowed, platform, site_key):
+    """Mobile apps log in with the OAuth password grant, which sends a username and password."""
+    recaptcha.settings.RECAPTCHA_SITE_KEYS = {'web': 'web-key', 'ios': 'ios-key', 'android': 'android-key'}
+    recaptcha.request.headers = {'Mobile-Platform-Identifier': platform}
+
+    assert login_allowed(grant_type='password', username='user', password='secret', captcha_token='token')
+    assert recaptcha.google_call.call_args.kwargs['request'].assessment.event.site_key == site_key
+
+
+def test_mobile_login_without_token_blocked(recaptcha, login_allowed):
+    assert not login_allowed(grant_type='password', username='user', password='secret')
+    recaptcha.google_call.assert_not_called()
