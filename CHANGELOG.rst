@@ -14,6 +14,29 @@ Change Log
 Unreleased
 **********
 
+1.4.0 - 2026-12-29
+******************
+
+Added
+=====
+
+* reCAPTCHA: ``VerifyLoginReCaptchaToken`` pipeline step for login, behind the
+  ``filters_pipelines.enable_login_recaptcha_validation`` flag. It shares only
+  the keys with registration.
+* reCAPTCHA: ``filters_pipelines.enable_login_recaptcha_score_validation`` flag
+  and ``RECAPTCHA_LOGIN_MIN_SCORE`` setting (default 0.5) for login scores.
+* reCAPTCHA: login only accepts tokens created with the ``submit_login_form``
+  action.
+
+Changed
+=======
+
+* reCAPTCHA: requests that submit a password are always verified, even if the
+  session contains an SSO pipeline.
+* reCAPTCHA: minimum scores must be numbers from 0.0 to 1.0. Otherwise an error
+  is logged and the default (0.5) is used.
+* reCAPTCHA: only log a successful verification when a token was verified.
+
 1.3.0 - 2026-12-28
 ******************
 

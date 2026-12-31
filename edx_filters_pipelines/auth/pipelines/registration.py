@@ -88,9 +88,7 @@ class VerifyReCaptchaToken(PipelineStep):
         form_data = kwargs.get("form_data", {})
         if not ENABLE_RECAPTCHA_VALIDATION.is_enabled():
             return form_data
-        if verify_recaptcha_token(form_data.get("captcha_token", "")):
-            logger.info("reCAPTCHA token verification passed.")
-        else:
+        if not verify_recaptcha_token(form_data.get("captcha_token", "")):
             logger.error("reCAPTCHA token verification failed.")
             raise StudentRegistrationRequested.PreventRegistration(
                 message="reCAPTCHA verification failed. Please try again.",
