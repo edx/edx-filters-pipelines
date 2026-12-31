@@ -2,53 +2,65 @@
 Tests for the login reCAPTCHA pipeline step.
 """
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
-from openedx_filters.learning.filters import StudentLoginRequested
 
-from edx_filters_pipelines.auth.pipelines.login import VerifyLoginReCaptchaToken
-
-LOGIN = 'edx_filters_pipelines.auth.pipelines.login'
-FLAG = f'{LOGIN}.ENABLE_LOGIN_RECAPTCHA_VALIDATION.is_enabled'
+SSO_KEYS = ['partial_pipeline_token', 'partial_pipeline_token_']
 
 
-def run_step(user):
-    """Run the login step for the given user."""
-    step = VerifyLoginReCaptchaToken(
-        'org.openedx.learning.student.login.requested.v1',
-        f'{LOGIN}.VerifyLoginReCaptchaToken',
-    )
-    return step.run_filter(user=user)
+def test_login_not_verified_when_flag_is_off(recaptcha, login_allowed):
+    recaptcha.flags['ENABLE_LOGIN_RECAPTCHA_VALIDATION'].return_value = False
 
-
-@patch(f'{LOGIN}.verify_recaptcha_token')
-@patch(FLAG, return_value=False)
-def test_login_not_verified_when_flag_is_off(_mock_flag, mock_verify):
-    user = Mock()
-
-    assert run_step(user) == {'user': user}
-    mock_verify.assert_not_called()
-
-
-@patch(f'{LOGIN}.get_current_request', return_value=Mock(POST={'captcha_token': 'token'}))
-@patch(f'{LOGIN}.verify_recaptcha_token', return_value=True)
-@patch(FLAG, return_value=True)
-def test_login_allowed_with_valid_token(_mock_flag, mock_verify, _mock_request):
-    user = Mock()
-
-    assert run_step(user) == {'user': user}
-    mock_verify.assert_called_once_with('token')
+    assert login_allowed(password='pw')
+    recaptcha.google_call.assert_not_called()
 
 
 @pytest.mark.parametrize('user', [Mock(), None])
-@patch(f'{LOGIN}.get_current_request', return_value=Mock(POST={}))
-@patch(f'{LOGIN}.verify_recaptcha_token', return_value=False)
-@patch(FLAG, return_value=True)
-def test_login_blocked_when_verification_fails(_mock_flag, mock_verify, _mock_request, user):
-    """Known and unknown users get the same error."""
-    with pytest.raises(StudentLoginRequested.PreventLogin) as exc_info:
-        run_step(user)
+def test_known_and_unknown_users_are_treated_the_same(recaptcha, login_allowed, user):
+    assert login_allowed(user, password='pw', captcha_token='token')
+    event = recaptcha.google_call.call_args.kwargs['request'].assessment.event
+    assert (event.token, event.site_key) == ('token', 'site-key')
 
-    assert exc_info.value.error_code == 'recaptcha-verification-failed'
-    mock_verify.assert_called_once_with('')
+    assert not login_allowed(user, password='pw')
+
+
+def test_login_blocked_when_google_rejects_token(recaptcha, login_allowed):
+    recaptcha.set_google_answer(valid=False)
+
+    assert not login_allowed(password='pw', captcha_token='token')
+
+
+@pytest.mark.parametrize('score, allowed', [(0.6, False), (0.7, True), (0.8, True)])
+def test_login_score_below_equal_and_above_threshold(recaptcha, login_allowed, score, allowed):
+    recaptcha.settings.RECAPTCHA_LOGIN_MIN_SCORE = 0.7
+    recaptcha.set_google_answer(score=score)
+
+    assert login_allowed(password='pw', captcha_token='token') is allowed
+
+
+@pytest.mark.parametrize('session_key', SSO_KEYS)
+@pytest.mark.parametrize('post', [{}, {'email': '', 'password': ''}])
+def test_sso_login_is_skipped(recaptcha, login_allowed, session_key, post):
+    recaptcha.request.session = {session_key: 'abc'}
+
+    assert login_allowed(**post)
+    recaptcha.google_call.assert_not_called()
+
+
+@pytest.mark.parametrize('session', [{}, *({key: 'abc'} for key in SSO_KEYS)])
+@pytest.mark.parametrize('field', ['email', 'email_or_username', 'password'])
+def test_password_login_is_verified(recaptcha, login_allowed, session, field):
+    recaptcha.request.session = session
+
+    assert not login_allowed(**{field: 'value'})
+    assert login_allowed(**{field: 'value', 'captcha_token': 'token'})
+    recaptcha.google_call.assert_called_once()
+
+
+def test_login_blocked_without_current_request(recaptcha, login_allowed):
+    """There is no token to read without a request."""
+    recaptcha.get_request.return_value = None
+
+    assert not login_allowed()
+    recaptcha.google_call.assert_not_called()

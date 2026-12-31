@@ -12,9 +12,10 @@ from google.cloud import recaptchaenterprise_v1
 from google.api_core import exceptions as google_exceptions
 from google.api_core.client_options import ClientOptions
 
-from edx_filters_pipelines.waffle import ENABLE_RECAPTCHA_SCORE_VALIDATION
+from edx_filters_pipelines.waffle import ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION, ENABLE_RECAPTCHA_SCORE_VALIDATION
 
 IGNORE_VALIDATION_ON_ERROR = True
+DEFAULT_MIN_SCORE = 0.5
 
 
 def get_platform_from_request():
@@ -139,22 +140,63 @@ def create_recaptcha_verifier() -> Optional[RecaptchaVerifier]:
     return RecaptchaVerifier(settings.RECAPTCHA_PROJECT_ID, api_key)
 
 
+def get_min_score(setting_name: str) -> float:
+    """
+    Get the minimum score from the given setting. Use the default if it is unset or not a number from 0.0 to 1.0.
+    """
+    value = getattr(settings, setting_name, DEFAULT_MIN_SCORE)
+    try:
+        min_score = float(value)
+    except (TypeError, ValueError):
+        min_score = None
+    if min_score is None or not 0.0 <= min_score <= 1.0:
+        logging.error(f"{setting_name} must be a number from 0.0 to 1.0 - using {DEFAULT_MIN_SCORE}")
+        return DEFAULT_MIN_SCORE
+    return min_score
+
+
 def verify_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = None) -> bool:
     """
-    Verify reCAPTCHA token using Google Cloud SDK.
+    Verify the reCAPTCHA token of a registration, using the registration score settings.
 
     Args:
         token: The reCAPTCHA token to verify
         verifier: Optional verifier instance. If None, creates a new one.
 
     Returns:
-        bool: True if token is valid or reCAPTCHA is not configured, False otherwise
+        bool: True if the token is valid or was not checked, False otherwise
+    """
+    # An SSO registration submits an email but no password.
+    if is_sso_request_without(['password']):
+        logging.info("SSO registration detected - skipping reCAPTCHA verification")
+        return True
+    return _verify_token(token, ENABLE_RECAPTCHA_SCORE_VALIDATION, 'RECAPTCHA_MIN_SCORE', verifier)
+
+
+def verify_login_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = None) -> bool:
+    """
+    Verify the reCAPTCHA token of a login, using the login score settings.
+
+    Args:
+        token: The reCAPTCHA token to verify
+        verifier: Optional verifier instance. If None, creates a new one.
+
+    Returns:
+        bool: True if the token is valid or was not checked, False otherwise
+    """
+    # The same fields decide in edx-platform's login_user whether this is a password login.
+    if is_sso_request_without(['email', 'email_or_username', 'password']):
+        logging.info("SSO login detected - skipping reCAPTCHA verification")
+        return True
+    return _verify_token(token, ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION, 'RECAPTCHA_LOGIN_MIN_SCORE', verifier)
+
+
+def _verify_token(token, score_flag, min_score_setting, verifier=None) -> bool:
+    """
+    Verify a token with the shared keys and the given score flag and setting.
     """
     try:
         # Check if reCAPTCHA site keys are configured
-        if is_sso_registration():
-            logging.info("SSO registration detected - skipping reCAPTCHA verification")
-            return True
         if not hasattr(settings, 'RECAPTCHA_SITE_KEYS') or not settings.RECAPTCHA_SITE_KEYS:
             logging.error("reCAPTCHA fail-open: RECAPTCHA_SITE_KEYS not configured")
             return True
@@ -171,9 +213,7 @@ def verify_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = N
         if verifier is None:
             return True
 
-        min_score = None
-        if ENABLE_RECAPTCHA_SCORE_VALIDATION.is_enabled():
-            min_score = float(getattr(settings, 'RECAPTCHA_MIN_SCORE', 0.5))
+        min_score = get_min_score(min_score_setting) if score_flag.is_enabled() else None
         return verifier.verify_token(token, site_key, min_score)
 
     except Exception as e:  # pylint: disable=broad-except
@@ -181,13 +221,13 @@ def verify_recaptcha_token(token: str, verifier: Optional[RecaptchaVerifier] = N
         return True  # Return True on errors to not block users
 
 
-def is_sso_registration() -> bool:
+def is_sso_request_without(fields) -> bool:
     """
-    Check if the current registration request is part of an SSO pipeline.
+    Check if an SSO pipeline is running and the current request submits none of the given form fields.
     """
     request = get_current_request()
+    if request is None or any(request.POST.get(field) for field in fields):
+        return False
     # Check for both 'partial_pipeline_token' and 'partial_pipeline_token_' to support possible
     # variations in session key naming (e.g., legacy code, different pipeline implementations).
-    if request is None:
-        return False
-    return request.session.get('partial_pipeline_token') or request.session.get('partial_pipeline_token_')
+    return bool(request.session.get('partial_pipeline_token') or request.session.get('partial_pipeline_token_'))

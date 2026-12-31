@@ -7,7 +7,7 @@ from crum import get_current_request
 from openedx_filters import PipelineStep
 from openedx_filters.learning.filters import StudentLoginRequested
 
-from edx_filters_pipelines.auth.utils import verify_recaptcha_token
+from edx_filters_pipelines.auth.utils import verify_login_recaptcha_token
 from edx_filters_pipelines.waffle import ENABLE_LOGIN_RECAPTCHA_VALIDATION
 
 logger = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ class VerifyLoginReCaptchaToken(PipelineStep):
     """
     A filter pipeline step that verifies the reCAPTCHA token provided during login.
 
-    It uses the same keys, project and score settings as the registration step.
+    It uses the same keys and project as the registration step, but its own score flag and minimum score.
 
     This filter should be configured via the `OPEN_EDX_FILTERS_CONFIG` setting in edx-platform
     as follows:
@@ -49,11 +49,10 @@ class VerifyLoginReCaptchaToken(PipelineStep):
         # Unlike the registration filter, the login filter does not receive the submitted form data.
         request = get_current_request()
         token = request.POST.get("captcha_token", "") if request else ""
-        if not verify_recaptcha_token(token):
+        if not verify_login_recaptcha_token(token):
             logger.error("Login reCAPTCHA token verification failed.")
             raise StudentLoginRequested.PreventLogin(
                 message="reCAPTCHA verification failed. Please try again.",
                 error_code="recaptcha-verification-failed",
             )
-        logger.info("Login reCAPTCHA token verification passed.")
         return {"user": user}

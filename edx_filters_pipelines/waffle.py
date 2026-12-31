@@ -35,8 +35,20 @@ ENABLE_RECAPTCHA_SCORE_VALIDATION = WaffleFlag(
 # .. toggle_creation_date: 2026-12-29
 # .. toggle_target_removal_date: None because this is a long-term feature
 # .. toggle_warning: Enable only after the login pages send captcha_token, otherwise password logins fail.
-#   Scores are checked when filters_pipelines.enable_registration_recaptcha_score_validation is also ON.
+#   Scores are checked when filters_pipelines.enable_login_recaptcha_score_validation is also ON.
 ENABLE_LOGIN_RECAPTCHA_VALIDATION = WaffleFlag(f'{WAFFLE_NAMESPACE}.enable_login_recaptcha_validation', __name__)
+
+# .. toggle_name: filters_pipelines.enable_login_recaptcha_score_validation
+# .. toggle_implementation: WaffleFlag
+# .. toggle_default: False
+# .. toggle_description: Reject login reCAPTCHA tokens scoring below RECAPTCHA_LOGIN_MIN_SCORE (default 0.5).
+# .. toggle_use_cases: circuit_breaker
+# .. toggle_creation_date: 2026-12-31
+# .. toggle_target_removal_date: None because this is a long-term feature
+# .. toggle_warning: Requires filters_pipelines.enable_login_recaptcha_validation.
+ENABLE_LOGIN_RECAPTCHA_SCORE_VALIDATION = WaffleFlag(
+    f'{WAFFLE_NAMESPACE}.enable_login_recaptcha_score_validation', __name__
+)
 
 # .. toggle_name: FILTERS_PIPELINES_ENABLE_MANAGEMENT_COMMAND_MONITORING
 # .. toggle_implementation: SettingToggle
